@@ -1,0 +1,39 @@
+{
+  "name": "client",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "license": "ISC",
+  "packageManager": "pnpm@10.6.5",
+  "dependencies": {
+    "@yume-chan/adb": "^1.1.0",
+    "@yume-chan/adb-server-node-tcp": "^1.1.0",
+    "@yume-chan/stream-extra": "^1.0.0",
+    "node-cpal": "^0.1.1"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "bindings",
+      "file-uri-to-path",
+      "nan"
+    ],
+    "ignoredBuiltDependencies": [
+      "@yume-chan/adb",
+      "@yume-chan/adb-server-node-tcp",
+      "@yume-chan/async",
+      "@yume-chan/event",
+      "@yume-chan/no-data-view",
+      "@yume-chan/stream-extra",
+      "@yume-chan/struct"
+    ]
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.14"
+  }
+}
