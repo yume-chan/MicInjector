@@ -1,3 +1,4 @@
+
 package moe.chensi.micinjector
 
 import android.annotation.SuppressLint
@@ -17,12 +18,72 @@ object Main {
     private const val ROUTE_FLAG_LOOP_BACK = 1 shl 1
 
     private fun createAudioAttributes(capturePreset: Int): AudioAttributes {
-        val audioAttributesBuilder = AudioAttributes.Builder()
-        val setCapturePresetMethod = audioAttributesBuilder.javaClass.getDeclaredMethod(
-            "setCapturePreset", Int::class.javaPrimitiveType
+        val builder = AudioAttributes.Builder()
+        val method = builder.javaClass.getDeclaredMethod(
+            "setCapturePreset",
+            Int::class.javaPrimitiveType
         )
-        setCapturePresetMethod.invoke(audioAttributesBuilder, capturePreset)
-        return audioAttributesBuilder.build()
+        method.invoke(builder, capturePreset)
+        return builder.build()
+    }
+
+    @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
+    private fun createAudioMix(
+        capturePreset: Int,
+        audioFormat: AudioFormat
+    ): Any {
+        val ruleBuilderClass = Class.forName(
+            "android.media.audiopolicy.AudioMixingRule\$Builder"
+        )
+        val ruleBuilder = ruleBuilderClass.getDeclaredConstructor().newInstance()
+
+        try {
+            val setRole = ruleBuilder.javaClass.getDeclaredMethod(
+                "setTargetMixRole",
+                Int::class.javaPrimitiveType
+            )
+            setRole.invoke(ruleBuilder, MIX_ROLE_INJECTOR)
+        } catch (_: Exception) {
+            // Older Android versions may not expose this method.
+        }
+
+        val addRule = ruleBuilder.javaClass.getDeclaredMethod(
+            "addMixRule",
+            Int::class.javaPrimitiveType,
+            Any::class.java
+        )
+
+        addRule.invoke(
+            ruleBuilder,
+            RULE_MATCH_ATTRIBUTE_CAPTURE_PRESET,
+            createAudioAttributes(capturePreset)
+        )
+
+        val rule = ruleBuilder.javaClass
+            .getDeclaredMethod("build")
+            .invoke(ruleBuilder)
+
+        Objects.requireNonNull(rule)
+
+        val mixBuilderClass = Class.forName(
+            "android.media.audiopolicy.AudioMix\$Builder"
+        )
+        val mixBuilder = mixBuilderClass
+            .getDeclaredConstructor(rule.javaClass)
+            .newInstance(rule)
+
+        mixBuilder.javaClass.getDeclaredMethod(
+            "setFormat",
+            AudioFormat::class.java
+        ).invoke(mixBuilder, audioFormat)
+
+        mixBuilder.javaClass.getDeclaredMethod(
+            "setRouteFlags",
+            Int::class.javaPrimitiveType
+        ).invoke(mixBuilder, ROUTE_FLAG_LOOP_BACK)
+
+        return mixBuilder.javaClass.getDeclaredMethod("build")
+            .invoke(mixBuilder)
     }
 
     @JvmStatic
@@ -32,131 +93,157 @@ object Main {
             e.printStackTrace()
         }
 
-        Looper.prepare() // Replaced deprecated prepareMainLooper()
+        Looper.prepare()
 
-        // var systemMain = android.app.ActivityThread.systemMain();
-        val activityThreadClass = Class.forName("android.app.ActivityThread")
-        val systemMainMethod = activityThreadClass.getDeclaredMethod("systemMain")
-        val systemMain = systemMainMethod.invoke(null)
+        val activityThreadClass =
+            Class.forName("android.app.ActivityThread")
+
+        val systemMain = activityThreadClass
+            .getDeclaredMethod("systemMain")
+            .invoke(null)
+
         Objects.requireNonNull(systemMain)
 
-        // var systemContext = systemMain.getSystemContext();
-        val getSystemContextMethod = systemMain.javaClass.getDeclaredMethod("getSystemContext")
-        val systemContext = getSystemContextMethod.invoke(systemMain) as Context
+        val systemContext = systemMain.javaClass
+            .getDeclaredMethod("getSystemContext")
+            .invoke(systemMain) as Context
+
         Objects.requireNonNull(systemContext)
 
-        // var audioMixRuleBuilder = new AudioMixingRule.Builder();
-        val audioMixRuleBuilderClass =
-            Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder")
-        val audioMixRuleBuilder = audioMixRuleBuilderClass.getDeclaredConstructor().newInstance()
+        val audioFormat = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(48000)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .build()
 
-        try {
-            // Added in Android 13, but previous versions don't work because lack of permission.
-            // audioMixRuleBuilder.setTargetMixRole(MIX_ROLE_INJECTOR);
-            val setTargetMixRoleMethod = audioMixRuleBuilder.javaClass.getDeclaredMethod(
-                "setTargetMixRole", Int::class.javaPrimitiveType
-            )
-            setTargetMixRoleMethod.invoke(audioMixRuleBuilder, MIX_ROLE_INJECTOR)
-        } catch (ignored: Exception) {
-        }
-
-        val addMixRuleMethod = audioMixRuleBuilder.javaClass.getDeclaredMethod(
-            "addMixRule", Int::class.javaPrimitiveType, Any::class.java
+        // Original route: CAMCORDER.
+        val camcorderMix = createAudioMix(
+            MediaRecorder.AudioSource.CAMCORDER,
+            audioFormat
         )
 
-        // Use CAMCORDER as the audio source
-        addMixRuleMethod.invoke(
-            audioMixRuleBuilder,
-            RULE_MATCH_ATTRIBUTE_CAPTURE_PRESET,
-            createAudioAttributes(MediaRecorder.AudioSource.CAMCORDER)
+        // New route: VOICE_RECOGNITION for GILLA.
+        val voiceRecognitionMix = createAudioMix(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            audioFormat
         )
 
-        // var audioMixingRule = audioMixRuleBuilder.build();
-        val audioMixRuleBuildMethod = audioMixRuleBuilder.javaClass.getDeclaredMethod("build")
-        val audioMixingRule = audioMixRuleBuildMethod.invoke(audioMixRuleBuilder)
-        Objects.requireNonNull(audioMixingRule)
-
-        // var audioMixBuilder = new AudioMix.Builder(audioMixingRule);
-        val audioMixBuilderClass = Class.forName("android.media.audiopolicy.AudioMix\$Builder")
-        val audioMixBuilderConstructor =
-            audioMixBuilderClass.getDeclaredConstructor(audioMixingRule.javaClass)
-        val audioMixBuilder = audioMixBuilderConstructor.newInstance(audioMixingRule)
-
-        val audioFormat =
-            AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(48000)
-                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build()
-
-        // audioMixBuilder.setFormat(audioFormat);
-        val setFormatMethod =
-            audioMixBuilder.javaClass.getDeclaredMethod("setFormat", AudioFormat::class.java)
-        setFormatMethod.invoke(audioMixBuilder, audioFormat)
-
-        // audioMixBuilder.setRouteFlags(ROUTE_FLAG_LOOP_BACK);
-        val setRouteFlagsMethod = audioMixBuilder.javaClass.getDeclaredMethod(
-            "setRouteFlags", Int::class.javaPrimitiveType
+        val policyBuilderClass = Class.forName(
+            "android.media.audiopolicy.AudioPolicy\$Builder"
         )
-        setRouteFlagsMethod.invoke(audioMixBuilder, ROUTE_FLAG_LOOP_BACK)
 
-        // var audioMix = audioMixBuilder.build();
-        val audioMixBuildMethod = audioMixBuilder.javaClass.getDeclaredMethod("build")
-        val audioMix = audioMixBuildMethod.invoke(audioMixBuilder)
-        Objects.requireNonNull(audioMix)
+        val policyBuilder = policyBuilderClass
+            .getDeclaredConstructor(Context::class.java)
+            .newInstance(systemContext)
 
-        // var audioPolicyBuilder = new AudioPolicy.Builder(systemContext);
-        val audioPolicyBuilderClass =
-            Class.forName("android.media.audiopolicy.AudioPolicy\$Builder")
-        val audioPolicyBuilderConstructor =
-            audioPolicyBuilderClass.getDeclaredConstructor(Context::class.java)
-        val audioPolicyBuilder = audioPolicyBuilderConstructor.newInstance(systemContext)
+        val addMixMethod = policyBuilder.javaClass.getDeclaredMethod(
+            "addMix",
+            camcorderMix.javaClass
+        )
 
-        // audioPolicyBuilder.addMix(audioMix);
-        val addMixMethod =
-            audioPolicyBuilder.javaClass.getDeclaredMethod("addMix", audioMix.javaClass)
-        addMixMethod.invoke(audioPolicyBuilder, audioMix)
+        addMixMethod.invoke(policyBuilder, camcorderMix)
+        addMixMethod.invoke(policyBuilder, voiceRecognitionMix)
 
-        // var audioPolicy = audioPolicyBuilder.build();
-        val audioPolicyBuildMethod = audioPolicyBuilder.javaClass.getDeclaredMethod("build")
-        val audioPolicy = audioPolicyBuildMethod.invoke(audioPolicyBuilder)
+        val audioPolicy = policyBuilder.javaClass
+            .getDeclaredMethod("build")
+            .invoke(policyBuilder)
+
         Objects.requireNonNull(audioPolicy)
 
-        val audioManager = systemContext.getSystemService(AudioManager::class.java)
+        val audioManager =
+            systemContext.getSystemService(AudioManager::class.java)
 
-        // audioManager.registerAudioPolicy(audioPolicy);
-        val registerAudioPolicyMethod =
-            audioManager.javaClass.getDeclaredMethod("registerAudioPolicy", audioPolicy.javaClass)
+        val registerMethod = audioManager.javaClass.getDeclaredMethod(
+            "registerAudioPolicy",
+            audioPolicy.javaClass
+        )
 
-        // noinspection DataFlowIssue
-        val result = registerAudioPolicyMethod.invoke(audioManager, audioPolicy) as Int
+        val result = registerMethod.invoke(
+            audioManager,
+            audioPolicy
+        ) as Int
 
         if (result != 0) {
-            println("registerAudioPolicy failed")
+            println("registerAudioPolicy failed: $result")
             return
         }
 
-        // var audioTrack = audioPolicy.createAudioTrackSource(audioMix);
-        val createAudioTrackSourceMethod =
-            audioPolicy.javaClass.getDeclaredMethod("createAudioTrackSource", audioMix.javaClass)
-        val audioTrack = createAudioTrackSourceMethod.invoke(audioPolicy, audioMix) as AudioTrack
-        Objects.requireNonNull(audioTrack)
+        val createTrackMethod = audioPolicy.javaClass.getDeclaredMethod(
+            "createAudioTrackSource",
+            camcorderMix.javaClass
+        )
 
-        audioTrack.play()
+        val camcorderTrack = createTrackMethod.invoke(
+            audioPolicy,
+            camcorderMix
+        ) as AudioTrack
+
+        val voiceRecognitionTrack = createTrackMethod.invoke(
+            audioPolicy,
+            voiceRecognitionMix
+        ) as AudioTrack
+
+        Objects.requireNonNull(camcorderTrack)
+        Objects.requireNonNull(voiceRecognitionTrack)
+
+        camcorderTrack.play()
+        voiceRecognitionTrack.play()
 
         val totalWrite = intArrayOf(0)
+
         thread {
             while (true) {
                 Thread.sleep(1000)
-                println("${totalWrite[0]}")
+                println("Total bytes received: ${totalWrite[0]}")
             }
         }
 
         val buffer = ByteArray(480 * 2 * 2)
+
         while (true) {
             val read = System.`in`.read(buffer)
+
             if (read <= 0) {
                 break
             }
-            audioTrack.write(buffer, 0, read, AudioTrack.WRITE_NON_BLOCKING)
-            totalWrite[0] += read;
+
+            // Send identical audio to both capture-preset routes.
+            val tracks = arrayOf(
+                camcorderTrack,
+                voiceRecognitionTrack
+            )
+
+            for (track in tracks) {
+                var offset = 0
+
+                while (offset < read) {
+                    val written = track.write(
+                        buffer,
+                        offset,
+                        read - offset,
+                        AudioTrack.WRITE_BLOCKING
+                    )
+
+                    if (written < 0) {
+                        throw IllegalStateException(
+                            "AudioTrack write failed: $written"
+                        )
+                    }
+
+                    if (written == 0) {
+                        Thread.sleep(1)
+                    } else {
+                        offset += written
+                    }
+                }
+            }
+
+            totalWrite[0] += read
         }
+
+        camcorderTrack.stop()
+        voiceRecognitionTrack.stop()
+        camcorderTrack.release()
+        voiceRecognitionTrack.release()
     }
 }
